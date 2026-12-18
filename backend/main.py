@@ -6,9 +6,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
+from backend.config import API_DOCS, CORS_ORIGINS
 from backend.database import init_db, get_engine
 from backend.champions import refresh_version
 from backend.api.routes import router
+from backend import security
 
 logging.basicConfig(
     level=logging.INFO,
@@ -19,16 +21,28 @@ app = FastAPI(
     title="LoL Pro Player Stats",
     description="LCK pro-play stats explorer for Teddy, Ruler, Kiin and Zeus",
     version="1.0.0",
+    docs_url="/docs" if API_DOCS else None,
+    redoc_url="/redoc" if API_DOCS else None,
+    openapi_url="/openapi.json" if API_DOCS else None,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# The frontend is served from the same origin, so CORS is only for extra origins
+# named explicitly in CORS_ORIGINS (previously any website could read the API).
+if CORS_ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=CORS_ORIGINS,
+        allow_methods=["GET"],
+        allow_headers=["*"],
+    )
 
 app.include_router(router)
+
+# Registered last = runs first: reject NUL bytes and over-budget clients before any
+# route work, and stamp security headers on every response (errors included).
+app.middleware("http")(security.rate_limit)
+app.middleware("http")(security.reject_nul_bytes)
+app.middleware("http")(security.security_headers)
 
 
 @app.middleware("http")

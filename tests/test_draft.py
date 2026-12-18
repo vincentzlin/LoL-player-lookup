@@ -414,3 +414,17 @@ def test_cache_is_reused_when_db_unchanged(client, monkeypatch):
     for _ in range(3):
         client.get("/api/champion/Ziggs/graph", params=LEAD)
     assert len(calls) == 1, f"rebuilt {len(calls)}x for identical unchanged requests"
+
+
+def test_edge_cache_is_bounded(client, monkeypatch):
+    """The per-(season, split) graph cache evicts its oldest entry past the cap."""
+    from backend.api import draft
+    champ = client.get("/api/champions").json()[0]["champion"]
+    draft.clear_cache()
+    monkeypatch.setattr(draft, "_EDGE_CACHE_MAX", 2)
+    for season in (None, 14, 15):
+        params = {} if season is None else {"season": season}
+        assert client.get(f"/api/champion/{champ}/graph", params=params).status_code == 200
+    assert len(draft._edge_cache) == 2
+    assert all(key[1] in (14, 15) for key in draft._edge_cache)   # oldest (None) evicted
+    draft.clear_cache()
