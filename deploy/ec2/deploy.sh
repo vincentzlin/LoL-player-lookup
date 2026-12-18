@@ -34,7 +34,8 @@ git config --global --get-all safe.directory | grep -qx "$APP_DIR" ||
   git config --global --add safe.directory "$APP_DIR"
 if [ -d "$APP_DIR/.git" ]; then
   git -C "$APP_DIR" fetch -q origin "$BRANCH"
-  git -C "$APP_DIR" checkout -q -B "$BRANCH" "origin/$BRANCH"
+  # -f: the checkout is deploy-owned, so discard any local edits (e.g. old patches).
+  git -C "$APP_DIR" checkout -q -f -B "$BRANCH" "origin/$BRANCH"
   git -C "$APP_DIR" reset -q --hard "origin/$BRANCH"
   git -C "$APP_DIR" clean -q -fd -e data/ -e .venv/
 else
