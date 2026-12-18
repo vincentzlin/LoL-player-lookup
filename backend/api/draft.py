@@ -15,7 +15,7 @@ Edges are built lazily and cached in-memory per ``(engine, season, split)`` — 
 data is small, so a single pass is cheap and the cache avoids recomputing per request.
 """
 import math
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from typing import NamedTuple
 
 import numpy as np
@@ -58,8 +58,10 @@ class GameRec(NamedTuple):
     teammates: frozenset           # other champions on the focal side
     opponents: frozenset           # champions on the opposing side
 
-# (id(engine), season, split) -> built edge dict
-_edge_cache: dict = {}
+# (id(engine), season, split) -> built edge dict, least recently used first. Capped:
+# routes validate season/split, but the cap keeps memory bounded regardless.
+_edge_cache: OrderedDict = OrderedDict()
+_EDGE_CACHE_MAX = 32
 # id(engine) -> the SQLite data_version the cache was built at (see build_edges)
 _cache_version: dict = {}
 
@@ -191,8 +193,12 @@ def build_edges(session: Session, season=None, split=None) -> dict:
         _edge_cache.clear()
         _cache_version[bind] = ver
     key = (bind, season, split)
-    if key not in _edge_cache:
+    if key in _edge_cache:
+        _edge_cache.move_to_end(key)
+    else:
         _edge_cache[key] = _build(session, season, split)
+        while len(_edge_cache) > _EDGE_CACHE_MAX:
+            _edge_cache.popitem(last=False)
     return _edge_cache[key]
 
 

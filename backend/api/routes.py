@@ -1,7 +1,9 @@
 """API routes."""
-from fastapi import APIRouter, HTTPException, Query
+from typing import Annotated
 
-from backend.config import PLAYERS, find_player, distinct_roles
+from fastapi import APIRouter, HTTPException, Path, Query
+
+from backend.config import PLAYERS, ROLE_LABELS, SEASONS, find_player, distinct_roles
 from backend.database import get_session
 from backend.api import stats, draft, elo
 from backend.api.schemas import (
@@ -11,6 +13,25 @@ from backend.api.schemas import (
 )
 
 router = APIRouter(prefix="/api")
+
+# Path/query text is a name, a split or a game id: short. Long values are refused.
+_MAX_LEN = 64
+Name = Annotated[str, Path(max_length=_MAX_LEN)]
+
+
+def _check_timeframe(session, season: int | None, split: str | None,
+                     role: str | None = None) -> None:
+    """400 for a season, split or role the data doesn't have.
+
+    Unknown values used to be accepted (season silently meant "all"), and the champion
+    graph caches one entry per (season, split) — so arbitrary values grew memory.
+    """
+    if season is not None and season not in SEASONS.values():
+        raise HTTPException(status_code=400, detail=f"Unknown season {season}.")
+    if split is not None and split not in stats.known_splits(session):
+        raise HTTPException(status_code=400, detail="Unknown split.")
+    if role is not None and role not in ROLE_LABELS:
+        raise HTTPException(status_code=400, detail="Unknown role.")
 
 
 @router.get("/players", response_model=list[PlayerInfo])
@@ -44,7 +65,7 @@ def list_roles():
 
 
 @router.get("/team/{team}", response_model=TeamGroupResponse)
-def team_group(team: str):
+def team_group(team: Name):
     with get_session() as session:
         if team not in stats.distinct_teams(session):
             raise HTTPException(status_code=404, detail=f"'{team}' is not a known team.")
@@ -54,7 +75,7 @@ def team_group(team: str):
 
 
 @router.get("/role/{role}", response_model=RoleGroupResponse)
-def role_group(role: str):
+def role_group(role: Name):
     if role not in distinct_roles():
         raise HTTPException(status_code=404, detail=f"'{role}' is not a known role.")
     with get_session() as session:
@@ -69,12 +90,13 @@ def list_champions():
 
 @router.get("/champion/{name}/graph", response_model=ChampionGraphResponse)
 def champion_graph(
-    name: str,
+    name: Name,
     season: int | None = Query(None),
-    split: str | None = Query(None),
-    role: str | None = Query(None),
+    split: str | None = Query(None, max_length=_MAX_LEN),
+    role: str | None = Query(None, max_length=_MAX_LEN),
 ):
     with get_session() as session:
+        _check_timeframe(session, season, split, role)
         champ = draft.canonical_champion(session, name)
         if champ is None:
             raise HTTPException(status_code=404,
@@ -85,16 +107,17 @@ def champion_graph(
 
 @router.get("/champion/{name}/pairing", response_model=ChampionPairingResponse)
 def champion_pairing(
-    name: str,
-    other: str = Query(...),
+    name: Name,
+    other: str = Query(..., max_length=_MAX_LEN),
     kind: str = Query(...),
     season: int | None = Query(None),
-    split: str | None = Query(None),
-    role: str | None = Query(None),
+    split: str | None = Query(None, max_length=_MAX_LEN),
+    role: str | None = Query(None, max_length=_MAX_LEN),
 ):
     if kind not in ("synergy", "counter"):
         raise HTTPException(status_code=400, detail="kind must be 'synergy' or 'counter'.")
     with get_session() as session:
+        _check_timeframe(session, season, split, role)
         champ = draft.canonical_champion(session, name)
         other_champ = draft.canonical_champion(session, other)
         if champ is None or other_champ is None:
@@ -114,14 +137,14 @@ def _require_player(name: str) -> dict:
 
 
 @router.get("/player/{name}/filters", response_model=FiltersResponse)
-def player_filters(name: str):
+def player_filters(name: Name):
     p = _require_player(name)
     with get_session() as session:
         return stats.available_filters(session, p["name"])
 
 
 @router.get("/match/{gameid}", response_model=MatchDetail)
-def match_detail(gameid: str):
+def match_detail(gameid: Name):
     with get_session() as session:
         detail = stats.match_detail(session, gameid)
     if detail is None:
@@ -131,14 +154,18 @@ def match_detail(gameid: str):
 
 @router.get("/player/{name}/stats", response_model=StatsResponse)
 def player_stats(
-    name: str,
+    name: Name,
     season: int | None = Query(None),
-    split: str | None = Query(None),
-    champion: str | None = Query(None),
+    split: str | None = Query(None, max_length=_MAX_LEN),
+    champion: str | None = Query(None, max_length=_MAX_LEN),
 ):
     p = _require_player(name)
     role = p["role"]
     with get_session() as session:
+        _check_timeframe(session, season, split)
+        if champion:
+            # Echo the stored spelling, never the raw query text, back to the page.
+            champion = draft.canonical_champion(session, champion) or champion
         all_rows = stats.player_rows(session, p["name"], season, split)
         overall = stats.metrics_from_rows(all_rows)
         matches = stats.player_matches(session, p["name"], season, split, champion)

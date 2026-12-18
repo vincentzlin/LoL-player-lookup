@@ -19,6 +19,16 @@ const State = { player: null, role: null, team: null, season: null, split: null,
 
 const $ = (id) => document.getElementById(id);
 
+// Escape API text before it goes into an HTML string (names, teams, tournaments…).
+const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const esc = (v) => (v == null ? '' : String(v).replace(/[&<>"']/g, (c) => ESC[c]));
+
+// Hide champion squares whose image 404s. One capture-phase listener instead of
+// inline error-handler attributes, which the Content-Security-Policy blocks.
+document.addEventListener('error', (e) => {
+  if (e.target && e.target.tagName === 'IMG') e.target.style.visibility = 'hidden';
+}, true);
+
 // True when an API call failed because the backend is unreachable (down / 5xx),
 // as opposed to a genuine 404 for an unknown player/team/champion.
 const SERVER_DOWN_MSG = "Can't reach the server — is run.py running?";
@@ -78,7 +88,7 @@ async function initSearch() {
   players.forEach((p) => {
     const chip = document.createElement('button');
     chip.className = 'quick-chip';
-    chip.innerHTML = `${p.name}<span>${p.role_label} · ${p.team}</span>`;
+    chip.innerHTML = `${esc(p.name)}<span>${esc(p.role_label)} · ${esc(p.team)}</span>`;
     chip.onclick = () => selectPlayer(p.name);
     chips.appendChild(chip);
   });
@@ -139,8 +149,8 @@ function showAutocomplete(query) {
     li.dataset.key = e.key;
     li.innerHTML =
       `<span class="ac-kind ac-kind-${e.kind}">${KIND_LABEL[e.kind]}</span>` +
-      `<span class="name">${e.label}</span>` +
-      `<span class="team">${e.sub}</span>`;
+      `<span class="name">${esc(e.label)}</span>` +
+      `<span class="team">${esc(e.sub)}</span>`;
     // mousedown (not click) so it fires before the input's blur.
     li.addEventListener('mousedown', (ev) => { ev.preventDefault(); chooseEntry(e); });
     list.appendChild(li);
@@ -263,13 +273,13 @@ function renderGroup(kind, data) {
       : '';
     card.innerHTML =
       `<div class="group-card-main">` +
-        `<span class="group-card-name">${p.name}</span>` +
-        `<span class="group-card-meta">${p.role_label} · ${p.team}</span>` +
+        `<span class="group-card-name">${esc(p.name)}</span>` +
+        `<span class="group-card-meta">${esc(p.role_label)} · ${esc(p.team)}</span>` +
       `</div>` +
       `<div class="group-card-perf">` +
         `<span class="group-card-wr">${wr} WR <em>(${p.games} games)</em></span>` +
         streak +
-        `<span class="rating-tag rating-${p.rating}">${RATING_LABEL[p.rating] || p.rating}</span>` +
+        `<span class="rating-tag rating-${esc(p.rating)}">${esc(RATING_LABEL[p.rating] || p.rating)}</span>` +
       `</div>`;
     card.onclick = () => selectPlayer(p.name);
     list.appendChild(card);
@@ -344,9 +354,9 @@ async function loadChampionGraph(switchView) {
 function edgeRow(e, kind) {
   const cls = e.weight > 0 ? 'delta-pos' : (e.weight < 0 ? 'delta-neg' : 'delta-flat');
   const sign = e.weight > 0 ? '+' : '';
-  return `<button type="button" class="edge-row" data-other="${e.champion}" data-kind="${kind}">` +
-    `<img src="${e.image_url}" alt="${e.champion}" onerror="this.style.visibility='hidden'" />` +
-    `<span class="edge-name">${e.champion}</span>` +
+  return `<button type="button" class="edge-row" data-other="${esc(e.champion)}" data-kind="${kind}">` +
+    `<img src="${esc(e.image_url)}" alt="${esc(e.champion)}" />` +
+    `<span class="edge-name">${esc(e.champion)}</span>` +
     `<span class="edge-weight ${cls}">${sign}${e.weight.toFixed(1)}%</span>` +
     `<span class="edge-games">${e.games} game${e.games === 1 ? '' : 's'}</span>` +
   `</button>`;
@@ -503,7 +513,7 @@ async function openPairing(other, kind) {
 function renderPairing(d) {
   const verb = d.kind === 'synergy' ? 'with' : 'vs';
   $('champ-pairing-title').innerHTML =
-    `${d.champion} ${verb} ${d.other.champion} ` +
+    `${esc(d.champion)} ${verb} ${esc(d.other.champion)} ` +
     `<span class="hint">— recomputed for shared games vs overall</span> ` +
     `<button type="button" class="graph-link" id="champ-pairing-close">Close ✕</button>`;
   $('champ-pairing-close').onclick = () => $('champ-pairing').classList.add('hidden');
@@ -537,7 +547,7 @@ function renderPairing(d) {
     ['Win rate > 35 min', durWR(sub, 35), durWR(all, 35), 'pct'],
   ];
   let html = `<table class="cmp"><thead><tr><th>Metric</th>` +
-    `<th class="col-player">${verb} ${d.other.champion}</th><th>Overall</th><th>Δ</th></tr></thead><tbody>`;
+    `<th class="col-player">${verb} ${esc(d.other.champion)}</th><th>Overall</th><th>Δ</th></tr></thead><tbody>`;
   rows.forEach(([label, a, b, type, invert]) => {
     const fmt = type === 'pct' ? pct : (type === 'gold' ? num : (v) => (v == null ? '—' : v));
     const dCell = type === 'pct' ? delta(a, b, '%', invert)
@@ -550,7 +560,7 @@ function renderPairing(d) {
   // When Ahead, recomputed for the pairing (subset) vs the champion's overall.
   html += '<div class="pairing-wa">' +
     '<h4 class="wa-head">When Ahead <span class="hint">— gold / XP / team-gold lead for a 50% adjusted win rate</span></h4>' +
-    `<div class="wa-sub-label">${verb} ${d.other.champion}</div>${whenAheadTable(sub.when_ahead)}` +
+    `<div class="wa-sub-label">${verb} ${esc(d.other.champion)}</div>${whenAheadTable(sub.when_ahead)}` +
     `<div class="wa-sub-label">Overall</div>${whenAheadTable(all.when_ahead)}` +
     '</div>';
 
@@ -587,8 +597,8 @@ function renderShell() {
     : '';
   $('player-meta').innerHTML =
     `<span class="tag tag-LCK">LCK</span>` +
-    `<button type="button" class="tag tag-role tag-link" data-kind="role" data-key="${d.role}">${d.role_label}</button>` +
-    `<button type="button" class="tag tag-team tag-link" data-kind="team" data-key="${d.team}">${d.team}</button>` +
+    `<button type="button" class="tag tag-role tag-link" data-kind="role" data-key="${esc(d.role)}">${esc(d.role_label)}</button>` +
+    `<button type="button" class="tag tag-team tag-link" data-kind="team" data-key="${esc(d.team)}">${esc(d.team)}</button>` +
     streakTag;
   // Role/team tags jump to that group's player list.
   $('player-meta').querySelectorAll('.tag-link').forEach((b) => {
@@ -646,7 +656,7 @@ function renderSplitRow() {
 function cmpTable(columns, getRow) {
   // columns: [{label}], getRow(m) -> array of cell HTML strings aligned to columns
   let html = '<table class="cmp"><thead><tr><th>Metric</th>';
-  columns.forEach((c) => { html += `<th class="${c.cls || ''}">${c.label}</th>`; });
+  columns.forEach((c) => { html += `<th class="${c.cls || ''}">${esc(c.label)}</th>`; });
   html += '</tr></thead><tbody>';
   METRICS.forEach((m) => {
     html += `<tr><td>${m.label}</td>${getRow(m).join('')}</tr>`;
@@ -699,10 +709,9 @@ function renderChampGrid() {
       ? '<span class="tier-arrow down" title="Underperforming (≥15% below LCK role avg)">▼</span>'
       : '';
     card.innerHTML =
-      `<img src="${c.image_url}" alt="${c.champion}" ` +
-      `onerror="this.style.visibility='hidden'" />` +
+      `<img src="${esc(c.image_url)}" alt="${esc(c.champion)}" />` +
       arrow +
-      `<div class="champ-card-name">${c.champion}</div>` +
+      `<div class="champ-card-name">${esc(c.champion)}</div>` +
       `<div class="champ-card-games">${c.games} games</div>`;
     card.onclick = async () => {
       State.champion = (State.champion === c.champion) ? null : c.champion;
@@ -748,23 +757,23 @@ function renderMatchHistory() {
       `<div class="match-summary" role="button" tabindex="0" aria-expanded="false">` +
         `<div class="match-header">` +
           `<span class="match-date">${matchDate(mt.date)}</span>` +
-          `<span class="match-tournament">${mt.tournament || ''}</span>` +
+          `<span class="match-tournament">${esc(mt.tournament)}</span>` +
           `<span class="match-chevron">▾</span>` +
         `</div>` +
         `<div class="match-top">` +
           `<span class="result-tag ${won ? 'win' : 'loss'}">${won ? 'W' : 'L'}</span>` +
-          `<span class="side-badge ${sideCls}">${mt.side || '—'}</span>` +
-          `<span class="match-teams">${mt.team || '—'} <em>vs</em> ${mt.opponent_team || '—'}</span>` +
+          `<span class="side-badge ${sideCls}">${esc(mt.side || '—')}</span>` +
+          `<span class="match-teams">${esc(mt.team || '—')} <em>vs</em> ${esc(mt.opponent_team || '—')}</span>` +
         `</div>` +
         `<div class="match-mid">` +
           `<div class="match-champ">` +
-            `<img src="${mt.image_url}" alt="${mt.champion || ''}" onerror="this.style.visibility='hidden'" />` +
-            `<span>${mt.champion || '—'}</span>` +
+            `<img src="${esc(mt.image_url)}" alt="${esc(mt.champion)}" />` +
+            `<span>${esc(mt.champion || '—')}</span>` +
           `</div>` +
           `<span class="match-vs">vs</span>` +
           `<div class="match-champ opp">` +
-            `<img src="${mt.opponent_image_url}" alt="${mt.opponent_champion || ''}" onerror="this.style.visibility='hidden'" />` +
-            `<span>${mt.opponent_champion || '—'}</span>` +
+            `<img src="${esc(mt.opponent_image_url)}" alt="${esc(mt.opponent_champion)}" />` +
+            `<span>${esc(mt.opponent_champion || '—')}</span>` +
           `</div>` +
           `<span class="match-score">${mt.kills ?? 0} / ${mt.deaths ?? 0} / ${mt.assists ?? 0}</span>` +
         `</div>` +
@@ -820,10 +829,10 @@ function matchDetailHtml(d) {
       const isYou = p.playername && p.playername.toLowerCase() === me;
       return `<tr${isYou ? ' class="is-you"' : ''}>` +
         `<td class="md-champ">` +
-          `<img src="${p.image_url}" alt="${p.champion || ''}" onerror="this.style.visibility='hidden'" />` +
+          `<img src="${esc(p.image_url)}" alt="${esc(p.champion)}" />` +
           `<span class="md-names">` +
-            `<span class="md-pname">${p.playername || '—'}</span>` +
-            `<span class="md-cname">${p.champion || '—'}</span>` +
+            `<span class="md-pname">${esc(p.playername || '—')}</span>` +
+            `<span class="md-cname">${esc(p.champion || '—')}</span>` +
           `</span>` +
         `</td>` +
         `<td>${p.kills ?? 0} / ${p.deaths ?? 0} / ${p.assists ?? 0}</td>` +
@@ -836,7 +845,7 @@ function matchDetailHtml(d) {
       `<div class="md-team ${sideCls}">` +
         `<div class="md-team-head">` +
           `<span class="result-tag ${won ? 'win' : 'loss'}">${won ? 'W' : 'L'}</span>` +
-          `<span class="md-teamname">${t.teamname || t.side || '—'}</span>` +
+          `<span class="md-teamname">${esc(t.teamname || t.side || '—')}</span>` +
           `<span class="md-obj">` +
             `Kills <b>${t.kills ?? 0}</b> · Towers <b>${t.towers ?? 0}</b> · ` +
             `Dragons <b>${t.dragons ?? 0}</b> · Barons <b>${t.barons ?? 0}</b></span>` +
@@ -856,8 +865,8 @@ function renderChampDetail() {
   sec.classList.remove('hidden');
   const sc = d.selected_champion;
   $('champ-detail-title').innerHTML =
-    `${sc.champion} (${sc.games} games) — player vs LCK ${d.role_label} avg vs player overall ` +
-    `<button type="button" class="graph-link" data-champ="${sc.champion}">` +
+    `${esc(sc.champion)} (${sc.games} games) — player vs LCK ${esc(d.role_label)} avg vs player overall ` +
+    `<button type="button" class="graph-link" data-champ="${esc(sc.champion)}">` +
     `View synergies &amp; counters →</button>`;
   $('champ-detail-title').querySelector('.graph-link').onclick =
     () => openChampion(sc.champion);

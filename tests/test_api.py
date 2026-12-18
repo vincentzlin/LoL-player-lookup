@@ -208,3 +208,54 @@ def test_frontend_served_with_no_cache(client):
     assert r.status_code == 200
     assert "LCK Pro Player Stats" in r.text
     assert "no-store" in r.headers.get("cache-control", "")
+
+
+# ── Hardening ────────────────────────────────────────────────────────────────
+
+def test_security_headers_on_pages_and_api(client):
+    for path in ("/", "/api/players", "/api/player/Faker/stats"):
+        h = client.get(path).headers
+        assert "frame-ancestors 'none'" in h["content-security-policy"]
+        assert "script-src 'self'" in h["content-security-policy"]
+        assert h["x-content-type-options"] == "nosniff"
+        assert h["x-frame-options"] == "DENY"
+        assert h["strict-transport-security"].startswith("max-age=")
+
+
+def test_no_wildcard_cors(client):
+    r = client.get("/api/players", headers={"Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in r.headers
+
+
+def test_nul_byte_is_400_not_500(client):
+    assert client.get("/api/player/Zeus/stats?split=%00").status_code == 400
+    assert client.get("/api/match/abc%00def").status_code == 400
+
+
+def test_unknown_timeframe_is_rejected(client):
+    """Unknown values used to be accepted and cached one graph build each."""
+    assert client.get("/api/player/Zeus/stats", params={"season": 99999}).status_code == 400
+    assert client.get("/api/player/Zeus/stats", params={"split": "Nope"}).status_code == 400
+    assert client.get("/api/player/Zeus/stats", params={"season": 15}).status_code == 200
+    assert client.get("/api/player/Zeus/stats", params={"split": "Spring"}).status_code == 200
+
+
+def test_overlong_params_are_rejected(client):
+    assert client.get("/api/player/Zeus/stats", params={"split": "x" * 65}).status_code == 422
+    assert client.get("/api/match/" + "x" * 65).status_code == 422
+
+
+def test_selected_champion_echoes_stored_spelling(client):
+    d = client.get("/api/player/Zeus/stats").json()
+    champ = d["champions"][0]["champion"]
+    d = client.get("/api/player/Zeus/stats", params={"champion": champ.upper()}).json()
+    assert d["selected_champion"]["champion"] == champ
+
+
+def test_rate_limit_returns_429(client, monkeypatch):
+    from backend import security
+    monkeypatch.setattr(security, "RATE_LIMIT_PER_MIN", 3)
+    monkeypatch.setattr(security, "_hits", {})
+    codes = [client.get("/api/roles").status_code for _ in range(5)]
+    assert codes[:3] == [200, 200, 200] and codes[3:] == [429, 429]
+    assert client.get("/").status_code == 200          # pages aren't limited

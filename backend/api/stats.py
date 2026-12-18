@@ -297,6 +297,11 @@ def lck_role_baseline(session: Session, role: str, season=None, split=None,
     return metrics_from_rows(q.all())
 
 
+def known_splits(session: Session) -> set[str]:
+    """Every split value stored in the table (used to validate ``split`` params)."""
+    return {s for (s,) in session.query(PlayerGameStat.split).distinct() if s}
+
+
 def available_filters(session: Session, name: str) -> dict:
     """Distinct seasons + splits the player actually has LCK games in."""
     rows = session.query(PlayerGameStat.year, PlayerGameStat.split).filter(
